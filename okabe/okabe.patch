@@ -12,7 +12,7 @@ index c4ab6a5..17f1106 100644
  
  [project.urls]
 diff --git a/src/build.py b/src/build.py
-index b084d9b..641c14c 100644
+index b084d9b..a0e9969 100644
 --- a/src/build.py
 +++ b/src/build.py
 @@ -4,7 +4,7 @@ import os
@@ -38,11 +38,11 @@ index b084d9b..641c14c 100644
  
  setup(
 -    name="YASB",
-+    name="YASB Okabe (unofficial build)",
++    name="YASB Okabe",
      version=BUILD_VERSION,
      author="AmN",
 -    description="YASB",
-+    description="YASB Okabe",
++    description="YASB Okabe (unofficial build)",
      executables=executables,
      options={
          "build_exe": build_options,
