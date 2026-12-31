@@ -1,0 +1,57 @@
+# 1. Put the two names in a bar, for example:
+#      center:
+#      - "clock"
+#      - "jerry"
+#      - "lamp"
+# 2. Copy the two blocks below into the "widgets:" part of config.yaml.
+widgets:
+  jerry:
+    type: "yasb.jerry.JerryWidget"
+    options:
+      name: "Jerry"
+      label: "{name} {face} {mood} · {freshness}"
+      time_format: "%H:%M"      # "%I:%M %p" for 02:20 PM
+      update_interval: 60       # seconds between looks
+      cache_ttl: 90
+      max_age: 1800             # older news than this shows the neutral face
+      tiredness:                # percent at which each mood starts
+        title: "Tiredness"
+        awake: 40
+        sleepy: 75
+        napping: 100
+        faces: ["😄", "🙂", "😪", "😴"]
+        words: ["Fresh", "Awake", "Sleepy", "Napping"]
+      freshness:
+        title: "Kode Freshness"
+        good: 40
+        stale: 70
+        mouldy: 90
+        faces: ["🥐", "🍞", "🥖", "🦠"]
+        words: ["Crisp", "Good", "Stale", "Mouldy"]
+      unknown:
+        face: "😶"
+        mood: "Away"
+        freshness: "?"
+      callbacks:
+        on_left: "toggle_menu"
+        on_middle: "do_nothing"
+        on_right: "refresh"
+      menu:
+        blur: true
+        round_corners: true
+        round_corners_type: "normal"
+        border_color: "System"
+        alignment: "right"
+        direction: "down"
+        offset_top: 6
+        offset_left: 0
+  lamp:
+    type: "yasb.lamp.LampWidget"
+    options:
+      size: 10
+      update_interval: 2        # seconds
+      max_age: 3600             # an older state counts as off
+      colors:
+        done: "#a6e3a1"
+        needs_input: "#fab387"
+        dim: "#45475a"

@@ -1,0 +1,18 @@
+YASB Reborn @VERSION@ - unofficial Okabe build (updates off)
+
+Source:  https://github.com/amnweb/yasb tag v@VERSION@, commit @COMMIT@ (MIT, Copyright AmN)
+Recipe:  https://github.com/Kamran-Bazik/YASB-Okabe (okabe/okabe.patch and okabe/look.py)
+Not affiliated with or endorsed by YASB or its author.
+
+Changes against that commit
+- Updates are off: the program never asks for, downloads or installs a new version. "update_check" in config.yaml has
+  no effect, the About button is greyed out, "yasbc update" and "yasbc set-channel" only say so.
+- The program is yasb-Okabe.exe, and its app and tray icon have a teal background. Themes and bar colours are untouched.
+- Weather widget: https instead of http, so the API key is not sent in clear.
+- YASB Cloud backup: .env files (API keys) are never included.
+- qt-css-engine is pinned to one commit; YASBTrayHook.dll is built from its source instead of using the ready-made file.
+- Two extra widgets, "jerry" and "lamp" (see the jerry-lamp folder).
+
+Start it with Start-YASB-Portable.bat: that uses the "config" folder next to it. yasb-Okabe.exe started directly, and
+"Enable Autostart" in the tray menu, use %USERPROFILE%\.config\yasb instead.
+The program is not code-signed, so SmartScreen may warn.

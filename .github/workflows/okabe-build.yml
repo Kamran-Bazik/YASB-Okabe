@@ -1,0 +1,160 @@
+name: "Okabe build - YASB portable x64"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag; leave empty for a test run without a release"
+        default: ""
+
+permissions:
+  contents: write # only the last step gets the token, for the release
+
+env:
+  UPSTREAM: https://github.com/amnweb/yasb
+  UPSTREAM_SHA: b621d5b81db807ca16f8689858f25625e6d5d678
+  EVERYTHING_SHA256: 81b5be18126acd2c2b913f8f4a821e476b18393cdd3debd03387c50afd8db88f
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Get the recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the pinned source and apply the patch
+        shell: bash
+        run: |
+          git init -q yasb && cd yasb
+          git config core.autocrlf false
+          git fetch -q --depth 1 "$UPSTREAM" "$UPSTREAM_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$UPSTREAM_SHA"
+          git apply --check ../okabe/okabe.patch
+          git apply ../okabe/okabe.patch
+          git status --short
+          v=$(sed -n 's/^BUILD_VERSION = "\(.*\)".*/\1/p' src/settings.py | tr -d '\r')
+          test -n "$v"
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "$EVERYTHING_SHA256 *src/core/widgets/services/quick_launch/providers/resources/Everything64.dll" | sha256sum -c
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          architecture: x64
+
+      - name: Build YASBTrayHook.dll from its source
+        shell: pwsh
+        working-directory: yasb/src/core/widgets/services/systray/hook
+        run: |
+          Remove-Item YASBTrayHook.dll, YASBTrayHook_arm64.dll -Force
+          cmake -S . -B build_x64 -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          cmake --build build_x64 --config Release --target YASBTrayHook -- /m
+          if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+          if (-not (Test-Path YASBTrayHook.dll)) {
+            $d = Get-ChildItem build_x64 -Recurse -Filter YASBTrayHook.dll | Select-Object -First 1
+            if ($null -eq $d) { throw "built DLL not found" }
+            Copy-Item $d.FullName YASBTrayHook.dll
+          }
+          Remove-Item build_x64 -Recurse -Force
+
+      - name: Install dependencies
+        shell: pwsh
+        working-directory: yasb
+        run: |
+          python -m venv venv
+          .\venv\Scripts\python.exe -m pip install --quiet --no-cache-dir ".[packaging]"
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          .\venv\Scripts\python.exe -m pip freeze
+
+      - name: Colour the icon
+        shell: pwsh
+        working-directory: yasb
+        run: |
+          .\venv\Scripts\python.exe ..\okabe\look.py
+          if ($LASTEXITCODE -ne 0) { throw "look.py failed" }
+
+      - name: Build the program
+        shell: pwsh
+        working-directory: yasb/src
+        run: |
+          ..\venv\Scripts\python.exe build.py build
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+
+      - name: Lint and unit tests
+        shell: pwsh
+        working-directory: yasb
+        run: |
+          .\venv\Scripts\python.exe -m pip install --quiet --no-cache-dir ".[test]" ruff==0.17.6
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          .\venv\Scripts\ruff.exe check src tests
+          if ($LASTEXITCODE -ne 0) { throw "ruff check failed" }
+          .\venv\Scripts\ruff.exe format --diff src tests
+          if ($LASTEXITCODE -ne 0) { throw "ruff format failed" }
+          .\venv\Scripts\python.exe -m pytest -q
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          $name = "YASB-$env:APP_VERSION-Okabe-portable-x64"
+          New-Item -ItemType Directory -Force out, "stage\$name" | Out-Null
+          Get-ChildItem yasb\src\dist | Copy-Item -Destination "stage\$name" -Recurse -Force
+          Copy-Item okabe\portable\* "stage\$name" -Recurse -Force
+          Copy-Item yasb\LICENSE "stage\$name\LICENSE"
+          $t = "stage\$name\OKABE.txt"
+          (Get-Content $t -Raw).Replace('@VERSION@', $env:APP_VERSION).Replace('@COMMIT@', $env:UPSTREAM_SHA) | Set-Content $t -NoNewline
+          yasb\venv\Scripts\python.exe okabe\check_dist.py "stage\$name"
+          if ($LASTEXITCODE -ne 0) { throw "check failed" }
+          foreach ($exe in Get-ChildItem "stage\$name\*.exe") {
+            $i = $exe.VersionInfo
+            "$($exe.Name): $($i.ProductName) | $($i.FileDescription) | $($i.ProductVersion) | $($i.LegalCopyright)"
+            if ($i.ProductName -notmatch 'Okabe') { throw "Okabe is not in the details of $($exe.Name)" }
+          }
+          Compress-Archive -Path "stage\$name" -DestinationPath "out\$name.zip" -CompressionLevel Optimal
+          Expand-Archive "out\$name.zip" test
+          "STAGE=test\$name" >> $env:GITHUB_ENV
+
+      - name: Draw the two widgets
+        shell: pwsh
+        working-directory: yasb
+        env:
+          YASB_CONFIG_HOME: ${{ runner.temp }}\shots
+          LOCALAPPDATA: ${{ runner.temp }}\shots
+        run: |
+          New-Item -ItemType Directory -Force $env:YASB_CONFIG_HOME | Out-Null
+          "* { font-size: 12px; color: #d4d9eb; font-weight: 600; }`n.yasb-bar { background-color: #191919; }`n" + (Get-Content ..\okabe\portable\jerry-lamp\styles-snippet.css -Raw) | Set-Content "$env:YASB_CONFIG_HOME\styles.css"
+          .\venv\Scripts\python.exe ..\okabe\shots.py "$env:YASB_CONFIG_HOME\styles.css" ..\out\widgets.png
+          if ($LASTEXITCODE -ne 0) { throw "drawing failed" }
+
+      - name: Run the packed program
+        shell: pwsh
+        run: |
+          yasb\venv\Scripts\python.exe okabe\smoke.py $env:STAGE out
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+
+      - name: Hashes
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p out && cd out && ls -la
+          for f in *.zip *.png; do [ -f "$f" ] && sha256sum "$f"; done | tee SHA256SUMS.txt
+
+      - name: Release
+        if: always() && inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RESULT: ${{ job.status }}
+        run: |
+          extra=()
+          [ "$RESULT" = success ] || { extra=(--prerelease); TAG="$TAG-failed"; }
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${extra[@]}" \
+            --title "YASB ${APP_VERSION:-?} Okabe ($RESULT)" \
+            --notes "Unofficial portable x64 build of amnweb/yasb at $UPSTREAM_SHA, updates off. Run $GITHUB_RUN_ID. See README."

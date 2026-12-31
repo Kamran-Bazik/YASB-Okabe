@@ -1,0 +1,1735 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index c4ab6a5..17f1106 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -49,7 +49,7 @@ dependencies = [
+     "winrt.windows.devices.wifi==3.2.1",
+     "winrt.windows.security.credentials==3.2.1",
+     "winrt.windows.ui.viewmanagement==3.2.1",
+-    "qt-css-engine @ git+https://github.com/Video-Nomad/qt-css-engine@dev",
++    "qt-css-engine @ git+https://github.com/Video-Nomad/qt-css-engine@c7df45c1f1869d0a866ec226d6d338773cdd8e8c",
+ ]
+ 
+ [project.urls]
+diff --git a/src/build.py b/src/build.py
+index b084d9b..641c14c 100644
+--- a/src/build.py
++++ b/src/build.py
+@@ -4,7 +4,7 @@ import os
+ from cx_Freeze import Executable, setup  # pyright: ignore[reportUnknownVariableType, reportMissingTypeStubs]
+ 
+ from core.utils.system import detect_architecture
+-from settings import APP_ID, BUILD_VERSION, RELEASE_CHANNEL
++from settings import APP_ID, BAR_EXE_NAME, BUILD_VERSION, RELEASE_CHANNEL
+ 
+ icon_ico = "assets/images/app_icon.ico"
+ icon_png = "assets/images/app_icon.png"
+@@ -121,7 +121,7 @@ executables = [
+         shortcut_name="YASB",
+         shortcut_dir="MyProgramMenu",
+         copyright=f"Copyright (C) {datetime.datetime.now().year} AmN",
+-        target_name="yasb",
++        target_name=BAR_EXE_NAME.removesuffix(".exe"),
+     ),
+     Executable(
+         "core/ui/views/themes.py",
+@@ -146,10 +146,10 @@ executables = [
+ ]
+ 
+ setup(
+-    name="YASB",
++    name="YASB Okabe (unofficial build)",
+     version=BUILD_VERSION,
+     author="AmN",
+-    description="YASB",
++    description="YASB Okabe",
+     executables=executables,
+     options={
+         "build_exe": build_options,
+diff --git a/src/cli.py b/src/cli.py
+index 2ae3bd3..e8d9b1d 100644
+--- a/src/cli.py
++++ b/src/cli.py
+@@ -42,13 +42,21 @@ from core.utils.win32.constants import (
+     OPEN_EXISTING,
+ )
+ from core.utils.win32.registry_keys import RUN_KEY, WER_LOCAL_DUMPS_KEY
+-from settings import APP_NAME, BUILD_VERSION, CLI_VERSION, DEFAULT_CONFIG_DIRECTORY, RELEASE_CHANNEL, SCRIPT_PATH
++from settings import (
++    APP_NAME,
++    BAR_EXE_NAME,
++    BUILD_VERSION,
++    CLI_VERSION,
++    DEFAULT_CONFIG_DIRECTORY,
++    RELEASE_CHANNEL,
++    SCRIPT_PATH,
++)
+ 
+ YASB_VERSION = BUILD_VERSION
+ YASB_CLI_VERSION = CLI_VERSION
+ YASB_RELEASE_CHANNEL = RELEASE_CHANNEL
+ 
+-EXE_PATH = os.path.join(SCRIPT_PATH, "yasb.exe")
++EXE_PATH = os.path.join(SCRIPT_PATH, BAR_EXE_NAME)
+ AUTOSTART_FILE = EXE_PATH if os.path.exists(EXE_PATH) else None
+ 
+ 
+@@ -395,12 +403,12 @@ class CLIHandler:
+                     * Thank you for using YASB!
+                 """)
+                 )
+-            subprocess.Popen(["yasb.exe"])
++            subprocess.Popen([EXE_PATH])
+             sys.exit(0)
+ 
+         elif args.command == "stop":
+             if args.force:
+-                for proc in ["yasb.exe", "yasb_themes.exe"]:
++                for proc in [BAR_EXE_NAME, "yasb_themes.exe"]:
+                     if is_process_running(proc):
+                         subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+             else:
+@@ -411,7 +419,7 @@ class CLIHandler:
+ 
+             sys.exit(run_cloud(passthrough))
+         elif args.command == "reload":
+-            if is_process_running("yasb.exe"):
++            if is_process_running(BAR_EXE_NAME):
+                 if not args.silent:
+                     print("Reload YASB...")
+                 self.send_command_to_application("reload")
+@@ -563,7 +571,7 @@ class CLIHandler:
+             config_path = Path(DEFAULT_CONFIG_DIRECTORY)
+ 
+             # Stop YASB if it is running
+-            for proc in ["yasb.exe", "yasb_themes.exe"]:
++            for proc in [BAR_EXE_NAME, "yasb_themes.exe"]:
+                 if is_process_running(proc):
+                     subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+ 
+@@ -713,7 +721,7 @@ class CLIHandler:
+ 
+ 
+ class CLICrashDumpHandler:
+-    """Turn Windows crash dumps for yasb.exe on or off.
++    """Turn Windows crash dumps for yasb-Okabe.exe on or off.
+ 
+     Windows logs crashes to the Event Viewer but doesn't save a dump file unless
+     you ask it to, so there is usually nothing left to debug after a native crash.
+@@ -721,7 +729,7 @@ class CLICrashDumpHandler:
+     https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps
+     """
+ 
+-    KEY_PATH = WER_LOCAL_DUMPS_KEY + "\\yasb.exe"
++    KEY_PATH = WER_LOCAL_DUMPS_KEY + "\\" + BAR_EXE_NAME
+     DUMP_FOLDER = os.path.join(DEFAULT_CONFIG_DIRECTORY, "dumps")
+     # Minidump missing some information, so we use a custom dump type with the following flags.
+     # See https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps#custom-dump-flags
+@@ -876,93 +884,8 @@ class CLIChannelHandler:
+         Args:
+             target_channel: Target channel ('stable' or 'preview')
+         """
+-        import tempfile
+-
+-        from core.utils.system import get_architecture
+-        from core.utils.update_service import get_update_service
+-
+-        update_service = get_update_service()
+-        current_channel = update_service.current_channel
+-        architecture = get_architecture()
+-
+-        # Check if already on target channel
+-        if current_channel == target_channel:
+-            print(f"\nYou are already on the {target_channel} channel.")
+-            sys.exit(0)
+-
+-        # Check if updates are supported
+-        if not architecture:
+-            print("\nError: Cannot switch channels - unsupported architecture.")
+-            sys.exit(1)
+-
+-        # Show warning message
+-        print(f"\n{Format.yellow}WARNING: Switching release channels{Format.reset}\n")
+-        print(
+-            f"You are about to switch from {Format.yellow}{current_channel}{Format.reset} to {Format.yellow}{target_channel}{Format.reset} channel.\n"
+-        )
+-        print("Things to consider:")
+-        print("  * Configuration files may be incompatible between versions")
+-        print("  * You may need to reconfigure some settings after switching")
+-        print("  * Switching channels will download and install a new version of YASB")
+-
+-        if target_channel == "preview":
+-            print("  * Bugs and instability may be present in preview channel")
+-            print("  * Read the changelog: https://github.com/amnweb/yasb/releases/tag/preview")
+-        else:
+-            print("  * Read the changelog: https://github.com/amnweb/yasb/releases")
+-
+-        print()
+-
+-        # Ask for confirmation
+-        try:
+-            user_input = input("Do you want to continue? [y/N]: ").strip().lower()
+-            if user_input not in ["y", "yes"]:
+-                print("\nChannel switch canceled.")
+-                sys.exit(0)
+-        except KeyboardInterrupt:
+-            print("\n\nChannel switch canceled.")
+-            sys.exit(0)
+-
+-        print(f"\nFetching {Format.magenta}{target_channel}{Format.reset} channel release...")
+-
+-        try:
+-            release_info = update_service.check_for_updates(channel=target_channel, skip_version_check=True, timeout=15)
+-            if release_info is None:
+-                print(f"\nError switching channels: no {target_channel} release found.")
+-                sys.exit(1)
+-            if target_channel == "preview":
+-                version_display = f"build {release_info.version.replace('preview-', '')}"
+-            else:
+-                version_display = f"version {release_info.version}"
+-            print(f"Found {Format.magenta}{target_channel}{Format.reset} {version_display}")
+-            print(f"Installer {release_info.asset_name}")
+-            if release_info.asset_size:
+-                print(f"Size {release_info.asset_size / 1024 / 1024:.1f} MB")
+-            # Download the MSI
+-            temp_dir = tempfile.gettempdir()
+-            msi_path = os.path.join(temp_dir, release_info.asset_name)
+-
+-            # Use CLIUpdateHandler's download method
+-            update_handler = CLIUpdateHandler()
+-            update_handler.download_yasb(release_info.download_url, msi_path)
+-
+-            # Kill running processes
+-            for proc in ["yasb.exe", "yasb_themes.exe"]:
+-                if is_process_running(proc):
+-                    subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+-
+-            # Install and restart
+-            install_command = f'msiexec /i "{os.path.abspath(msi_path)}" /passive /norestart'
+-            run_after_command = f'"{EXE_PATH}"'
+-            combined_command = f"{install_command} && {run_after_command}"
+-
+-            print("Starting installer...")
+-            subprocess.Popen(combined_command, shell=True)
+-            sys.exit(0)
+-
+-        except Exception as e:
+-            print(f"\nError switching channels: {e}")
+-            sys.exit(1)
++        print("\nUpdates are off in this unofficial Okabe build.")
++        sys.exit(1)
+ 
+ 
+ class CLIUpdateHandler:
+@@ -983,132 +906,9 @@ class CLIUpdateHandler:
+         return None
+ 
+     def update_yasb(self, yasb_version: str):
+-        """Check for updates and install if available using centralized update service."""
+-        import tempfile
+-
+-        from core.utils.system import get_architecture
+-        from core.utils.update_service import get_update_service
+-
+-        architecture = get_architecture()
+-        update_service = get_update_service()
+-
+-        # Check if updates are supported
+-        if not update_service.is_update_supported():
+-            if YASB_RELEASE_CHANNEL.startswith("pr-"):
+-                print("\nAutomatic updates are disabled for PR build.")
+-            else:
+-                print("\nUpdates are not supported on this system.")
+-            if not architecture:
+-                print("Reason: Unsupported architecture")
+-            sys.exit(1)
+-
+-        print("Checking for updates...")
+-        arch_suffix = f" ({architecture})" if architecture else ""
+-        print(f"Current version {yasb_version}{arch_suffix} ({YASB_RELEASE_CHANNEL})")
+-
+-        try:
+-            release_info = update_service.check_for_updates(timeout=15)
+-
+-            if release_info is None:
+-                print(f"YASB Reborn is already up to date (v{yasb_version}).\n")
+-                sys.exit(0)
+-
+-            # Update available
+-            if update_service.current_channel == "preview":
+-                print(
+-                    f"Found {Format.cyan}YASB Reborn{Format.reset} Preview {release_info.version.replace('preview-', '')}"
+-                )
+-                print("Changelog https://github.com/amnweb/yasb/releases/tag/preview")
+-            else:
+-                print(f"Found {Format.cyan}YASB Reborn{Format.reset} Version {release_info.version}")
+-                print("Changelog https://github.com/amnweb/yasb/releases/latest")
+-            # Ask the user if they want to continue with the update
+-            try:
+-                user_input = input("\nDo you want to continue with the update? (Y/n): ").strip().lower()
+-                if user_input not in ["y", "yes", ""]:
+-                    print("\nUpdate canceled.")
+-                    sys.exit(0)
+-            except KeyboardInterrupt:
+-                print("\n\nUpdate canceled.")
+-                sys.exit(0)
+-
+-            # Download the MSI
+-            temp_dir = tempfile.gettempdir()
+-            msi_path = os.path.join(temp_dir, release_info.asset_name)
+-            self.download_yasb(release_info.download_url, msi_path)
+-
+-            # Kill running processes
+-            for proc in ["yasb.exe", "yasb_themes.exe"]:
+-                if is_process_running(proc):
+-                    subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+-
+-            # Install and restart
+-            install_command = f'msiexec /i "{os.path.abspath(msi_path)}" /passive /norestart'
+-            run_after_command = f'"{EXE_PATH}"'
+-            combined_command = f"{install_command} && {run_after_command}"
+-
+-            print("Starting installer...")
+-            subprocess.Popen(combined_command, shell=True)
+-            sys.exit(0)
+-
+-        except Exception as e:
+-            print(f"\nFailed to check for updates: {e}")
+-            sys.exit(1)
+-
+-    def download_yasb(self, msi_url: str, msi_path: str) -> None:
+-        """Download a file with progress bar.
+-
+-        Args:
+-            msi_url: Download URL
+-            msi_path: Local file path
+-        """
+-        import urllib.error
+-        from urllib.request import urlopen
+-
+-        try:
+-            with urlopen(msi_url) as response:
+-                content_length = response.getheader("Content-Length")
+-                if content_length is None:
+-                    print("Error: Missing Content-Length header.")
+-                    sys.exit(1)
+-
+-                try:
+-                    total_length = int(content_length)
+-                except ValueError:
+-                    print(f"Error: Invalid Content-Length value: {content_length}")
+-                    sys.exit(1)
+-
+-                downloaded = 0
+-                chunk_size = 4096
+-                bar_length = 30
+-                print(f"Downloading {Format.magenta}{msi_url}{Format.reset}")
+-                with open(msi_path, "wb") as file:
+-                    while True:
+-                        chunk = response.read(chunk_size)
+-                        if not chunk:
+-                            break
+-                        file.write(chunk)
+-                        downloaded += len(chunk)
+-                        percent = downloaded / total_length * 100
+-                        filled = int(bar_length * downloaded / total_length)
+-                        bar = "\u2588" * filled + "\u2591" * (bar_length - filled)
+-                        print(f"\r{bar} {percent:.1f}%", end="", flush=True)
+-
+-                print("\r" + " " * (bar_length + 10) + "\rDownload completed.")
+-
+-        except KeyboardInterrupt:
+-            print("\nDownload interrupted by user.")
+-            sys.exit(0)
+-
+-        except urllib.error.URLError as e:
+-            print(f"Download failed: {e}")
+-            sys.exit(1)
+-
+-        # Verify the downloaded file size
+-        downloaded_size = os.path.getsize(msi_path)
+-        if downloaded_size != total_length:
+-            print("Error: Downloaded file size does not match expected size.")
+-            sys.exit(1)
++        """Okabe: nothing is looked up, downloaded or installed."""
++        print("\nUpdates are off in this unofficial Okabe build.")
++        sys.exit(1)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/src/core/cloud/constants.py b/src/core/cloud/constants.py
+index b6402b3..27b0b7b 100644
+--- a/src/core/cloud/constants.py
++++ b/src/core/cloud/constants.py
+@@ -1,5 +1,7 @@
+ """Values shared across the YASB Cloud app."""
+ 
++from settings import BAR_EXE_NAME
++
+ BASE_URL = "https://cloud.yasb.dev"
+ API_BASE_URL = "https://cloud-api.yasb.dev"
+ TERMS_URL = f"{BASE_URL}/terms"
+@@ -41,7 +43,7 @@ NOTE_MAX_LENGTH = 100
+ SAFETY_KEEP = 5
+ """Pre-restore copies kept on disk. Older ones are deleted."""
+ 
+-BAR_PROCESS_NAME = "yasb.exe"
++BAR_PROCESS_NAME = BAR_EXE_NAME
+ BAR_COMMAND_TIMEOUT_S = 30
+ BAR_STOP_TIMEOUT_S = 15.0
+ 
+diff --git a/src/core/cloud/snapshot.py b/src/core/cloud/snapshot.py
+index ad644ca..ec0d020 100644
+--- a/src/core/cloud/snapshot.py
++++ b/src/core/cloud/snapshot.py
+@@ -24,6 +24,8 @@ EXCLUDE_GLOBS: tuple[str, ...] = (
+     "*.temp",
+     "*.bak",
+     "~$*",
++    ".env",  # Okabe: API keys stay off YASB Cloud
++    ".env.*",
+ )
+ """`*.log.*` YASB protected."""
+ 
+diff --git a/src/core/setup/bar_config.py b/src/core/setup/bar_config.py
+index 7cd13df..a689095 100644
+--- a/src/core/setup/bar_config.py
++++ b/src/core/setup/bar_config.py
+@@ -15,7 +15,7 @@ ROOT_CONFIG: dict[str, Any] = {
+     "watch_stylesheet": True,
+     "watch_config": True,
+     "debug": False,
+-    "update_check": True,
++    "update_check": False,
+ }
+ 
+ ROOT_BAR: dict[str, Any] = {
+diff --git a/src/core/tray.py b/src/core/tray.py
+index c24fc14..69206eb 100644
+--- a/src/core/tray.py
++++ b/src/core/tray.py
+@@ -39,12 +39,13 @@ from core.utils.win32.undocumented import PREFERRED_APP_MODE_ALLOW_DARK
+ from core.utils.win32.utils import disable_autostart, enable_autostart, is_autostart_enabled
+ from settings import (
+     APP_NAME,
++    BAR_EXE_NAME,
+     DEFAULT_CONFIG_DIRECTORY,
+     GITHUB_WIKI_URL,
+     SCRIPT_PATH,
+ )
+ 
+-EXE_PATH = os.path.join(SCRIPT_PATH, "yasb.exe")
++EXE_PATH = os.path.join(SCRIPT_PATH, BAR_EXE_NAME)
+ THEME_EXE_PATH = os.path.join(SCRIPT_PATH, "yasb_themes.exe")
+ CLOUD_EXE_PATH = os.path.join(SCRIPT_PATH, "yasb_cloud.exe")
+ AUTOSTART_FILE = EXE_PATH if os.path.exists(EXE_PATH) else None
+diff --git a/src/core/ui/views/about.py b/src/core/ui/views/about.py
+index d77e3d9..c8357c2 100644
+--- a/src/core/ui/views/about.py
++++ b/src/core/ui/views/about.py
+@@ -27,6 +27,7 @@ from settings import (
+     BUILD_VERSION,
+     GITHUB_THEME_URL,
+     GITHUB_URL,
++    OKABE_BUILD,
+     RELEASE_CHANNEL,
+ )
+ 
+@@ -52,9 +53,7 @@ class AboutDialog(ViewBase, QDialog):
+             "text": "Updates disabled",
+             "enabled": False,
+             "attr": "unsupported",
+-            "tooltip": "Automatic updates are disabled for PR build."
+-            if RELEASE_CHANNEL.startswith("pr-")
+-            else "Install YASB to enable automatic updates.",
++            "tooltip": "This unofficial Okabe build never looks for updates.",
+         },
+     }
+ 
+@@ -109,7 +108,9 @@ class AboutDialog(ViewBase, QDialog):
+         layout.addWidget(title_label)
+ 
+         arch_suffix = f" {ARCHITECTURE}" if ARCHITECTURE else ""
+-        version_label = TextBlock(f"Version {BUILD_VERSION}{arch_suffix} ({RELEASE_CHANNEL})", variant="caption")
++        version_label = TextBlock(
++            f"Version {BUILD_VERSION}{arch_suffix} ({RELEASE_CHANNEL}), {OKABE_BUILD} build", variant="caption"
++        )
+         version_label.setContentsMargins(0, 4, 0, 6)
+         version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+         layout.addWidget(version_label)
+diff --git a/src/core/ui/views/updater.py b/src/core/ui/views/updater.py
+index 4347ce0..99c8f26 100644
+--- a/src/core/ui/views/updater.py
++++ b/src/core/ui/views/updater.py
+@@ -35,7 +35,7 @@ from core.utils.process import is_process_running
+ from core.utils.qobject import is_valid_qobject
+ from core.utils.system import get_architecture
+ from core.utils.update_service import ReleaseInfo, get_update_service
+-from settings import APP_NAME
++from settings import APP_NAME, BAR_EXE_NAME
+ 
+ USER_AGENT_HEADER = {"User-Agent": f"{APP_NAME} Updater"}
+ ARCHITECTURE = get_architecture()
+@@ -94,64 +94,7 @@ class DownloadWorker(QThread):
+         self._expected_size = expected_size
+ 
+     def run(self):
+-        try:
+-            self._output_path.parent.mkdir(parents=True, exist_ok=True)
+-            request = urllib.request.Request(self._download_url, headers=USER_AGENT_HEADER)
+-            bytes_read = 0
+-            context = ssl.create_default_context(cafile=certifi.where())
+-            with urllib.request.urlopen(request, context=context, timeout=30) as response:
+-                total_size = self._expected_size or response.headers.get("Content-Length")
+-                if isinstance(total_size, str) and total_size.isdigit():
+-                    total_size = int(total_size)
+-                elif not isinstance(total_size, int):
+-                    total_size = None
+-                if total_size is None:
+-                    self.progress.emit(-1)
+-                chunk_size = 8192
+-                with open(self._output_path, "wb") as file_handle:
+-                    while True:
+-                        if self.isInterruptionRequested():
+-                            raise InterruptedError("Download cancelled")
+-                        chunk = response.read(chunk_size)
+-                        if not chunk:
+-                            break
+-                        file_handle.write(chunk)
+-                        bytes_read += len(chunk)
+-                        if total_size:
+-                            percent = int(bytes_read * 100 / total_size)
+-                            self.progress.emit(min(percent, 100))
+-            if bytes_read == 0:
+-                raise OSError("No data received from server.")
+-            if total_size and bytes_read < total_size:
+-                raise OSError("Download incomplete, connection lost.")
+-            self.progress.emit(100)
+-            self.finished.emit(self._output_path)
+-        except InterruptedError:
+-            if self._output_path.exists():
+-                try:
+-                    self._output_path.unlink()
+-                except Exception:
+-                    pass
+-            self.error.emit("Download cancelled.")
+-        except urllib.error.URLError as url_error:
+-            logging.warning("Network error while downloading update: %s", url_error)
+-            if self._output_path.exists():
+-                try:
+-                    self._output_path.unlink()
+-                except Exception:
+-                    pass
+-            self.error.emit("Couldn't reach GitHub. Check your internet connection and try again.")
+-        except Exception as exc:
+-            if isinstance(exc, IOError):
+-                logging.warning("Download did not finish: %s", exc)
+-            else:
+-                logging.error("Failed to download update from %s", self._download_url)
+-            if self._output_path.exists():
+-                try:
+-                    self._output_path.unlink()
+-                except Exception:
+-                    pass
+-            self.error.emit(str(exc))
++        self.error.emit("Updates are off in this Okabe build.")
+ 
+ 
+ class _ImageLoaderWorker(QThread):
+@@ -551,7 +494,7 @@ class UpdateDialog(ViewBase, QDialog):
+         combined_command = f"{install_command} && {run_after_command}"
+         subprocess.Popen(combined_command, shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
+         exit_application("Exiting Application to start installer...")
+-        for proc in ["yasb.exe", "yasbc.exe", "yasb_themes.exe"]:
++        for proc in [BAR_EXE_NAME, "yasbc.exe", "yasb_themes.exe"]:
+             if is_process_running(proc):
+                 subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+ 
+diff --git a/src/core/utils/update_service.py b/src/core/utils/update_service.py
+index 517e0be..b44cd51 100644
+--- a/src/core/utils/update_service.py
++++ b/src/core/utils/update_service.py
+@@ -10,33 +10,22 @@ import json
+ import logging
+ import platform
+ import re
+-import ssl
+-import threading
+ import time
+ import urllib.error
+-import urllib.request
+ from collections.abc import Callable
+ from dataclasses import dataclass
+ from typing import Any, cast
+ 
+-import certifi
+-
+ from core.utils.system import app_data_path, get_architecture
+-from core.utils.utilities import ToastNotifier, get_app_identifier
+-from settings import APP_ID, BUILD_VERSION, IS_FROZEN, RELEASE_CHANNEL, SCRIPT_PATH
++from settings import BUILD_VERSION, RELEASE_CHANNEL
+ 
+ # GitHub API configuration
+-GITHUB_API_URL = "https://api.github.com/repos/amnweb/yasb/releases/latest"
+-GITHUB_API_PREVIEW_URL = "https://api.github.com/repos/amnweb/yasb/releases/tags/preview"
+-GITHUB_FALLBACK_URL = "https://api.yasb.dev/github-meta.json"
+-USER_AGENT_HEADER = {"User-Agent": "YASB Updater"}
+ CHECK_INTERVAL = 60 * 60  # 60 minutes
+ LAST_CHECK_FILE = app_data_path("last_update_check")
+ ARCHITECTURE = get_architecture()
+ 
+ # Module-level singletons
+ _update_service_instance: UpdateService | None = None
+-_update_checker_started = False
+ _update_callbacks: list[Callable[[ReleaseInfo], object]] = []
+ 
+ 
+@@ -211,28 +200,8 @@ class UpdateService:
+         return None
+ 
+     def _fetch_release_data(self, check_channel: str, timeout: int) -> dict[str, Any]:
+-        """Fetch release data from GitHub API with fallback to metadata endpoint."""
+-        context = ssl.create_default_context(cafile=certifi.where())
+-        api_url = GITHUB_API_PREVIEW_URL if check_channel == "preview" else GITHUB_API_URL
+-
+-        try:
+-            request = urllib.request.Request(api_url, headers=USER_AGENT_HEADER)
+-            with urllib.request.urlopen(request, context=context, timeout=timeout) as response:
+-                return json.loads(response.read())
+-        except urllib.error.HTTPError as e:
+-            if e.code not in (403, 429) and e.headers.get("X-RateLimit-Remaining") != "0":
+-                raise
+-        except urllib.error.URLError:
+-            pass
+-
+-        # Fallback to metadata endpoint
+-        request = urllib.request.Request(GITHUB_FALLBACK_URL, headers=USER_AGENT_HEADER)
+-        with urllib.request.urlopen(request, context=context, timeout=timeout) as response:
+-            meta = json.loads(response.read())
+-        key = "nightly_release" if check_channel == "preview" else "stable_release"
+-        if key not in meta:
+-            raise ValueError(f"Fallback metadata missing {key}")
+-        return meta[key]
++        """Okabe: the request to GitHub (and the api.yasb.dev fallback) is removed."""
++        raise ValueError("Updates are off in this Okabe build")
+ 
+     def check_for_updates(
+         self,
+@@ -359,25 +328,8 @@ class UpdateService:
+         }
+ 
+     def is_update_supported(self) -> bool:
+-        """Check if updates are supported on this system.
+-
+-        Updates are supported when:
+-        1. App is frozen (running as bundled executable)
+-        2. YASB is installed (not running from source)
+-        3. Architecture is known (x64 or ARM64)
+-        4. Updates are disabled for PR build channels.
+-
+-        Updates are disabled for PR build channels.
+-
+-        Returns:
+-            True if updates are supported, False otherwise
+-        """
+-
+-        is_installed = get_app_identifier() == APP_ID
+-        is_arch_supported = ARCHITECTURE is not None
+-        is_pr_build = RELEASE_CHANNEL.startswith("pr-")
+-
+-        return is_installed and is_arch_supported and IS_FROZEN and (not is_pr_build)
++        """Always False: updates are off in this Okabe build."""
++        return False
+ 
+ 
+ def get_update_service() -> UpdateService:
+@@ -393,56 +345,5 @@ def get_update_service() -> UpdateService:
+ 
+ 
+ def start_update_checker() -> None:
+-    """Start the background update checker service.
+-
+-    This function starts a daemon thread that periodically checks for updates
+-    and displays toast notifications when new versions are available.
+-    Uses a singleton pattern to ensure only one checker runs at a time.
+-    """
+-    global _update_checker_started
+-
+-    if _update_checker_started:
+-        return
+-
+-    _update_checker_started = True
+-
+-    def _check_for_update() -> None:
+-        """Check for updates and show notification if available."""
+-        update_service = get_update_service()
+-
+-        if not update_service.should_check_for_updates():
+-            return
+-
+-        try:
+-            release_info = update_service.check_for_updates(timeout=10)
+-
+-            if release_info:
+-                for cb in _update_callbacks:
+-                    cb(release_info)
+-                icon_path = f"{SCRIPT_PATH}/assets/images/app_transparent.png"
+-                toaster = ToastNotifier()
+-
+-                # Determine launch URL and message based on channel
+-                if update_service.current_channel == "preview":
+-                    launch_url = "https://github.com/amnweb/yasb/releases/tag/preview"
+-                    message = "New preview build is available!"
+-                else:
+-                    launch_url = "https://github.com/amnweb/yasb/releases/latest"
+-                    message = f"New version {release_info.version} is available!"
+-
+-                toaster.show(
+-                    icon_path=icon_path,
+-                    title="Update Available",
+-                    message=message,
+-                    launch_url=launch_url,
+-                    scenario="reminder",
+-                )
+-            # Update last check time
+-            update_service.update_last_check_time()
+-
+-        except Exception as e:
+-            logging.warning("Background update check failed: %s", e)
+-
+-    # Start background thread
+-    threading.Thread(target=_check_for_update, daemon=True, name="UpdateChecker").start()
+-    logging.info("Background update checker started")
++    """Okabe: there is no background check, only this note in the log."""
++    logging.info("Updates are off in this Okabe build")
+diff --git a/src/core/validation/config.py b/src/core/validation/config.py
+index 66e8b8e..b6e7c60 100644
+--- a/src/core/validation/config.py
++++ b/src/core/validation/config.py
+@@ -33,7 +33,7 @@ class YasbConfig(CustomBaseModel):
+     watch_config: bool = True
+     watch_stylesheet: bool = True
+     debug: bool = False
+-    update_check: bool = True
++    update_check: bool = False  # Okabe: has no effect, updates are off in this build
+     show_systray: bool = True
+     system_colors: bool = False
+     tooltip: TooltipOptions = TooltipOptions()
+diff --git a/src/core/validation/widgets/yasb/jerry.py b/src/core/validation/widgets/yasb/jerry.py
+new file mode 100644
+index 0000000..4eff68a
+--- /dev/null
++++ b/src/core/validation/widgets/yasb/jerry.py
+@@ -0,0 +1,89 @@
++from typing import Annotated, Self
++
++from pydantic import Field, model_validator
++
++from core.validation.widgets.base_model import CallbacksConfig, CustomBaseModel, KeybindingConfig
++
++Percent = Annotated[int, Field(ge=1, le=100)]
++FourTexts = Annotated[list[str], Field(min_length=4, max_length=4)]
++
++
++class JerryCallbacksConfig(CallbacksConfig):
++    on_left: str = "toggle_menu"
++    on_middle: str = "do_nothing"
++    on_right: str = "refresh"
++
++
++class JerryTirednessConfig(CustomBaseModel):
++    title: str = "Tiredness"
++    # Percent of the short limit at which each mood starts; below `awake` he is fresh.
++    awake: Percent = 40
++    sleepy: Percent = 75
++    napping: Percent = 100
++    faces: FourTexts = ["😄", "🙂", "😪", "😴"]
++    words: FourTexts = ["Fresh", "Awake", "Sleepy", "Napping"]
++
++    @property
++    def limits(self) -> tuple[int, int, int]:
++        return (self.awake, self.sleepy, self.napping)
++
++    @model_validator(mode="after")
++    def _check_order(self) -> Self:
++        if not self.awake < self.sleepy < self.napping:
++            raise ValueError("awake, sleepy and napping must go up in that order")
++        return self
++
++
++class JerryFreshnessConfig(CustomBaseModel):
++    title: str = "Kode Freshness"
++    # Percent of the weekly limit at which each word starts; below `good` it is crisp.
++    good: Percent = 40
++    stale: Percent = 70
++    mouldy: Percent = 90
++    faces: FourTexts = ["🥐", "🍞", "🥖", "🦠"]
++    words: FourTexts = ["Crisp", "Good", "Stale", "Mouldy"]
++
++    @property
++    def limits(self) -> tuple[int, int, int]:
++        return (self.good, self.stale, self.mouldy)
++
++    @model_validator(mode="after")
++    def _check_order(self) -> Self:
++        if not self.good < self.stale < self.mouldy:
++            raise ValueError("good, stale and mouldy must go up in that order")
++        return self
++
++
++class JerryUnknownConfig(CustomBaseModel):
++    """Shown when there is no recent data."""
++
++    face: str = "😶"
++    mood: str = "Away"
++    freshness: str = "?"
++
++
++class JerryMenuConfig(CustomBaseModel):
++    blur: bool = True
++    round_corners: bool = True
++    round_corners_type: str = "normal"
++    border_color: str = "System"
++    alignment: str = "right"
++    direction: str = "down"
++    offset_top: int = 6
++    offset_left: int = 0
++
++
++class JerryConfig(CustomBaseModel):
++    name: str = "Jerry"
++    label: str = "{name} {face} {mood} · {freshness}"
++    time_format: str = "%H:%M"
++    update_interval: int = Field(default=60, ge=30, le=3600)
++    cache_ttl: int = Field(default=120, ge=0, le=3600)
++    # Data older than this many seconds shows the neutral face.
++    max_age: int = Field(default=1800, ge=60, le=86400)
++    tiredness: JerryTirednessConfig = JerryTirednessConfig()
++    freshness: JerryFreshnessConfig = JerryFreshnessConfig()
++    unknown: JerryUnknownConfig = JerryUnknownConfig()
++    callbacks: JerryCallbacksConfig = JerryCallbacksConfig()
++    menu: JerryMenuConfig = JerryMenuConfig()
++    keybindings: list[KeybindingConfig] = []
+diff --git a/src/core/validation/widgets/yasb/lamp.py b/src/core/validation/widgets/yasb/lamp.py
+new file mode 100644
+index 0000000..d57c910
+--- /dev/null
++++ b/src/core/validation/widgets/yasb/lamp.py
+@@ -0,0 +1,22 @@
++from typing import Annotated
++
++from pydantic import Field
++
++from core.validation.widgets.base_model import CallbacksConfig, CustomBaseModel, KeybindingConfig
++
++HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
++
++
++class LampColorsConfig(CustomBaseModel):
++    done: HexColor = "#a6e3a1"
++    needs_input: HexColor = "#fab387"
++    dim: HexColor = "#45475a"
++
++
++class LampConfig(CustomBaseModel):
++    size: int = Field(default=10, ge=4, le=32)  # the lamp itself; its glow needs as much again on each side
++    update_interval: int = Field(default=2, ge=1, le=60)  # seconds
++    max_age: int = Field(default=3600, ge=10, le=86400)  # an older state counts as off
++    colors: LampColorsConfig = LampColorsConfig()
++    callbacks: CallbacksConfig = CallbacksConfig()
++    keybindings: list[KeybindingConfig] = []
+diff --git a/src/core/widgets/services/jerry/lamp_state.py b/src/core/widgets/services/jerry/lamp_state.py
+new file mode 100644
+index 0000000..b2bd146
+--- /dev/null
++++ b/src/core/widgets/services/jerry/lamp_state.py
+@@ -0,0 +1,64 @@
++"""Reads the lamp's state file. Read-only, no network, no Qt."""
++
++import json
++import math
++import os
++import time
++from pathlib import Path
++from typing import Any, cast
++
++DIM = "dim"
++LIT_STATES = ("done", "needs_input")
++_CLOCK_SLACK_S = 60
++_MAX_BYTES = 4096
++
++
++def state_path() -> Path | None:
++    base = os.environ.get("LOCALAPPDATA")
++    return Path(base) / "JerryLight" / "state.json" if base else None
++
++
++def light_for(data: Any, max_age_s: int, now: float) -> str:
++    """'done' or 'needs_input' for a recent, well-formed state; 'dim' for everything else."""
++    if not isinstance(data, dict):
++        return DIM
++    record = cast(dict[str, Any], data)
++    state, stamp = record.get("state"), record.get("time")
++    if state not in LIT_STATES or isinstance(stamp, bool) or not isinstance(stamp, (int, float)):
++        return DIM
++    if not math.isfinite(stamp) or not -_CLOCK_SLACK_S <= now - stamp <= max_age_s:
++        return DIM
++    return state
++
++
++class LampReader:
++    """Opens the file only after it changed, so the program that writes it is hardly ever in the way."""
++
++    def __init__(self, path: Path | None, max_age_s: int):
++        self._path = path
++        self._max_age_s = max_age_s
++        self._stamp: tuple[int, int] | None = None
++        self._data: Any = None
++
++    def light(self, now: float | None = None) -> str:
++        self._reload()
++        return light_for(self._data, self._max_age_s, time.time() if now is None else now)
++
++    def _reload(self) -> None:
++        if self._path is None:
++            return
++        try:
++            info = self._path.stat()
++            stamp = (info.st_mtime_ns, info.st_size)
++            if stamp == self._stamp:
++                return
++            self._data = None
++            if info.st_size <= _MAX_BYTES:
++                # utf-8-sig: Windows PowerShell writes a byte order mark
++                self._data = json.loads(self._path.read_text(encoding="utf-8-sig"))
++            self._stamp = stamp
++        except FileNotFoundError:
++            self._stamp = self._data = None
++        except (OSError, ValueError, RecursionError):
++            # Half-written or locked: dim now, read again at the next tick.
++            self._stamp = self._data = None
+diff --git a/src/core/widgets/services/jerry/mood.py b/src/core/widgets/services/jerry/mood.py
+new file mode 100644
+index 0000000..3496232
+--- /dev/null
++++ b/src/core/widgets/services/jerry/mood.py
+@@ -0,0 +1,116 @@
++"""Turns two limit percentages into a mood (short limit) and a freshness (weekly limit). No Qt, no I/O."""
++
++import math
++from collections.abc import Sequence
++from dataclasses import dataclass
++from datetime import UTC, datetime, timedelta
++from typing import Any
++
++UNKNOWN = -1
++TIRED_KEYS = ("fresh", "awake", "sleepy", "napping")
++FRESH_KEYS = ("crisp", "good", "stale", "mouldy")
++_CLOCK_SLACK = timedelta(minutes=5)
++
++
++@dataclass(frozen=True)
++class Reading:
++    """One limit. ``step`` is 0-3, or UNKNOWN when no honest answer is possible."""
++
++    step: int
++    percent: int | None = None
++    reset: datetime | None = None
++    seen: datetime | None = None
++
++    @property
++    def known(self) -> bool:
++        return self.step != UNKNOWN
++
++
++def parse_time(value: Any) -> datetime | None:
++    """ISO text to an aware datetime (no zone means UTC); None when it can't be read."""
++    if not isinstance(value, str) or not value:
++        return None
++    try:
++        parsed = datetime.fromisoformat(value)
++        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
++    except ValueError, OverflowError:
++        return None
++
++
++def parse_percent(value: Any) -> int | None:
++    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
++        return None
++    return min(100, round(value))
++
++
++def _seen_at(value: Any) -> datetime | None:
++    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
++        return None
++    try:
++        return datetime.fromtimestamp(value, UTC)
++    except ValueError, OverflowError, OSError:
++        return None
++
++
++def step_for(percent: int, limits: Sequence[int]) -> int:
++    """How many of the three ascending limits the percentage has reached."""
++    return sum(percent >= limit for limit in limits)
++
++
++def read_limit(
++    percent: Any, reset_iso: Any, fetched_at: Any, limits: Sequence[int], max_age_s: int, now: datetime
++) -> Reading:
++    """The step for one limit, UNKNOWN when the data is missing, too old, or from before the last reset.
++
++    A full limit stays full until its reset time, so that one answer stays true however old the data is.
++    """
++    value = parse_percent(percent)
++    reset = parse_time(reset_iso)
++    seen = _seen_at(fetched_at)
++    if value is None or seen is None or seen > now + _CLOCK_SLACK:
++        return Reading(UNKNOWN)
++    if reset is not None and reset <= now:
++        return Reading(UNKNOWN, value, reset, seen)
++    if now - seen > timedelta(seconds=max_age_s) and not (value >= 100 and reset is not None):
++        return Reading(UNKNOWN, value, reset, seen)
++    return Reading(step_for(value, limits), value, reset, seen)
++
++
++def clock_text(when: datetime, now: datetime, time_format: str) -> str:
++    """Local time of day, with the weekday and date in front when it isn't today."""
++    local = when.astimezone()
++    text = local.strftime(time_format)
++    return text if local.date() == now.astimezone().date() else f"{local:%a} {local.day} {local:%b} {text}"
++
++
++def left_text(when: datetime, now: datetime) -> str:
++    minutes = max(0, math.ceil((when - now).total_seconds() / 60))
++    days, rest = divmod(minutes, 1440)
++    hours, mins = divmod(rest, 60)
++    if days:
++        return f"{days}d {hours}h"
++    return f"{hours}h {mins}m" if hours else f"{mins}m"
++
++
++def mood_text(reading: Reading, words: Sequence[str], unknown: str, time_format: str) -> str:
++    """The mood word. The last step adds the wake-up time: 'Napping till 14:20'."""
++    if not reading.known:
++        return unknown
++    word = words[reading.step]
++    if reading.step == len(words) - 1 and reading.reset is not None:
++        # The short limit always ends within hours, so the time alone is clear even past midnight.
++        return f"{word} till {reading.reset.astimezone().strftime(time_format)}"
++    return word
++
++
++def detail_text(reading: Reading, now: datetime, time_format: str) -> str:
++    """The popup's small line, the only place with numbers."""
++    if not reading.known:
++        if reading.percent is None or reading.seen is None:
++            return "No news yet"
++        return f"No news lately. Last heard {clock_text(reading.seen, now, time_format)}: {reading.percent}%"
++    if reading.reset is None:
++        return f"{reading.percent}%"
++    return (
++        f"{reading.percent}%, resets {clock_text(reading.reset, now, time_format)} (in {left_text(reading.reset, now)})"
++    )
+diff --git a/src/core/widgets/yasb/active_window.py b/src/core/widgets/yasb/active_window.py
+index f829ca1..1f6cc8e 100644
+--- a/src/core/widgets/yasb/active_window.py
++++ b/src/core/widgets/yasb/active_window.py
+@@ -39,7 +39,7 @@ IGNORED_CLASSES = [
+     "Shell_SecondaryTrayWnd",
+     "Windows.UI.Core.CoreWindow",
+ ]
+-IGNORED_PROCESSES = ["SearchHost.exe", "komorebi.exe", "yasb.exe", "Flow.Launcher.exe"]
++IGNORED_PROCESSES = ["SearchHost.exe", "komorebi.exe", "yasb.exe", "yasb-Okabe.exe", "Flow.Launcher.exe"]
+ IGNORED_YASB_TITLES = [APP_BAR_TITLE]
+ DEBOUNCE_CLASSES = ["OperationStatusWindow"]
+ try:
+diff --git a/src/core/widgets/yasb/jerry.py b/src/core/widgets/yasb/jerry.py
+new file mode 100644
+index 0000000..795a992
+--- /dev/null
++++ b/src/core/widgets/yasb/jerry.py
+@@ -0,0 +1,193 @@
++import re
++from datetime import UTC, datetime
++from typing import Any, override
++
++from PyQt6.QtCore import Qt
++from PyQt6.QtGui import QCloseEvent
++from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
++
++from core.utils.qobject import is_valid_qobject
++from core.utils.utilities import PopupWidget, refresh_widget_style
++from core.validation.widgets.yasb.jerry import JerryConfig, JerryFreshnessConfig, JerryTirednessConfig
++from core.widgets.base import BaseWidget
++from core.widgets.services.claude_usage.claude_api import ClaudeUsageService
++from core.widgets.services.jerry.mood import (
++    FRESH_KEYS,
++    TIRED_KEYS,
++    Reading,
++    detail_text,
++    mood_text,
++    read_limit,
++)
++
++_TICK_MS = 15_000
++
++
++class JerrySection(QFrame):
++    """One popup part: a title, four small pictures with the current one lit, and a small line with the numbers."""
++
++    def __init__(self, options: JerryTirednessConfig | JerryFreshnessConfig, keys: tuple[str, ...]):
++        super().__init__()
++        self._keys = keys
++        self._steps: list[QLabel] = []
++        self.setProperty("class", "section")
++
++        layout = QVBoxLayout(self)
++        layout.setContentsMargins(0, 0, 0, 0)
++        layout.setSpacing(0)
++        title = QLabel(options.title)
++        title.setProperty("class", "title")
++        layout.addWidget(title)
++
++        row = QHBoxLayout()
++        row.setContentsMargins(0, 0, 0, 0)
++        row.setSpacing(0)
++        for face, word in zip(options.faces, options.words, strict=True):
++            step = QLabel(f"{face}\n{word}")
++            step.setAlignment(Qt.AlignmentFlag.AlignCenter)
++            step.setProperty("class", "step")
++            row.addWidget(step, 1)
++            self._steps.append(step)
++        layout.addLayout(row)
++
++        self._detail = QLabel("")
++        self._detail.setProperty("class", "detail")
++        layout.addWidget(self._detail)
++
++    def show_reading(self, reading: Reading, detail: str) -> None:
++        for index, step in enumerate(self._steps):
++            step.setProperty("class", f"step active {self._keys[index]}" if index == reading.step else "step")
++        self._detail.setText(detail)
++        refresh_widget_style(*self._steps)
++
++
++class JerryWidget(BaseWidget):
++    validation_schema = JerryConfig
++
++    def __init__(self, config: JerryConfig):
++        super().__init__(_TICK_MS, class_name="jerry")
++        self.config = config
++        self._menu: PopupWidget | None = None
++        self._picture: QLabel | None = None
++        self._mood_label: QLabel | None = None
++        self._sections: tuple[JerrySection, JerrySection] | None = None
++        self._service_released = False
++
++        self._service = ClaudeUsageService.get_instance(config.update_interval, config.cache_ttl)
++        self._data: dict[str, Any] = self._service.latest()
++
++        self._init_container()
++        self.build_widget_label(config.label)
++
++        self.register_callback("toggle_menu", self._toggle_menu)
++        self.register_callback("refresh", self._service.refresh_now)
++        self.register_callback("update_mood", self._update_mood)
++        self.callback_left = config.callbacks.on_left
++        self.callback_middle = config.callbacks.on_middle
++        self.callback_right = config.callbacks.on_right
++        self.callback_timer = "update_mood"
++
++        self._service.data_ready.connect(self._on_data)
++        self.destroyed.connect(lambda *_: self._release_service())
++        # The timer also moves the mood on when a reset time passes or the data gets old.
++        self.start_timer()
++
++    def _release_service(self) -> None:
++        if self._service_released:
++            return
++        self._service_released = True
++        try:
++            self._service.release()
++        except RuntimeError:
++            pass
++
++    @override
++    def closeEvent(self, a0: QCloseEvent | None) -> None:
++        self._release_service()
++        super().closeEvent(a0)
++
++    def _on_data(self, data: dict[str, Any]) -> None:
++        self._data = data
++        self._update_mood()
++
++    def _readings(self, now: datetime) -> tuple[Reading, Reading]:
++        data, cfg = self._data, self.config
++        seen = data.get("fetched_at")
++        return (
++            read_limit(data.get("five"), data.get("five_reset_iso"), seen, cfg.tiredness.limits, cfg.max_age, now),
++            read_limit(data.get("seven"), data.get("seven_reset_iso"), seen, cfg.freshness.limits, cfg.max_age, now),
++        )
++
++    def _update_mood(self) -> None:
++        now = datetime.now(UTC)
++        cfg = self.config
++        tired, fresh = self._readings(now)
++        tired_key = TIRED_KEYS[tired.step] if tired.known else "unknown"
++        fresh_key = FRESH_KEYS[fresh.step] if fresh.known else "unknown"
++        values = {
++            "name": cfg.name,
++            "face": cfg.tiredness.faces[tired.step] if tired.known else cfg.unknown.face,
++            "mood": mood_text(tired, cfg.tiredness.words, cfg.unknown.mood, cfg.time_format),
++            "freshness": cfg.freshness.words[fresh.step] if fresh.known else cfg.unknown.freshness,
++        }
++
++        parts = [part.strip() for part in re.split(r"(<span.*?>.*?</span>)", cfg.label) if part.strip()]
++        for label, part in zip(self._widgets, parts, strict=False):
++            text = re.sub(r"<span.*?>|</span>", "", part).strip()
++            for key, value in values.items():
++                text = text.replace(f"{{{key}}}", value)
++            label.setText(text)
++        # Both states are on the frame, so CSS can colour the bar text: .jerry.sleepy .label { ... }
++        self._widget_frame.setProperty("class", f"widget jerry {tired_key} {fresh_key}")
++        refresh_widget_style(self._widget_frame, *self._widgets)
++
++        if is_valid_qobject(self._menu):
++            self._sync_menu(tired, fresh, values, now)
++
++    def _toggle_menu(self) -> None:
++        if is_valid_qobject(self._menu) and self._menu.isVisible():
++            self._menu.hide_animated()
++            return
++        if not is_valid_qobject(self._menu):
++            self._menu = self._build_menu()
++        self._update_mood()
++        self._menu.adjustSize()
++        menu = self.config.menu
++        self._menu.setPosition(menu.alignment, menu.direction, menu.offset_left, menu.offset_top)
++        self._menu.show()
++
++    def _build_menu(self) -> PopupWidget:
++        cfg = self.config
++        menu = PopupWidget(
++            self,
++            cfg.menu.blur,
++            cfg.menu.round_corners,
++            cfg.menu.round_corners_type,
++            cfg.menu.border_color,
++            persistent=True,
++        )
++        menu.setProperty("class", "jerry-menu")
++        layout = QVBoxLayout(menu)
++        layout.setContentsMargins(0, 0, 0, 0)
++        layout.setSpacing(0)
++
++        header = QLabel(cfg.name)
++        self._picture = QLabel("")
++        self._mood_label = QLabel("")
++        for label, name in ((header, "header"), (self._picture, "picture"), (self._mood_label, "mood")):
++            label.setProperty("class", name)
++            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
++            layout.addWidget(label)
++
++        self._sections = (JerrySection(cfg.tiredness, TIRED_KEYS), JerrySection(cfg.freshness, FRESH_KEYS))
++        for section in self._sections:
++            layout.addWidget(section)
++        return menu
++
++    def _sync_menu(self, tired: Reading, fresh: Reading, values: dict[str, str], now: datetime) -> None:
++        if self._picture is None or self._mood_label is None or self._sections is None:
++            return
++        self._picture.setText(values["face"])
++        self._mood_label.setText(values["mood"])
++        for section, reading in zip(self._sections, (tired, fresh), strict=True):
++            section.show_reading(reading, detail_text(reading, now, self.config.time_format))
+diff --git a/src/core/widgets/yasb/lamp.py b/src/core/widgets/yasb/lamp.py
+new file mode 100644
+index 0000000..362bfbe
+--- /dev/null
++++ b/src/core/widgets/yasb/lamp.py
+@@ -0,0 +1,75 @@
++from typing import override
++
++from PyQt6.QtCore import QPointF, QSize, Qt
++from PyQt6.QtGui import QColor, QPainter, QPaintEvent, QRadialGradient
++from PyQt6.QtWidgets import QWidget
++
++from core.utils.utilities import refresh_widget_style
++from core.validation.widgets.yasb.lamp import LampConfig
++from core.widgets.base import BaseWidget
++from core.widgets.services.jerry.lamp_state import DIM, LampReader, state_path
++
++
++class LampLight(QWidget):
++    """A round light, with a soft glow around it when it is lit."""
++
++    def __init__(self, size: int, color: str):
++        super().__init__()
++        self._size = size
++        self._color = QColor(color)
++        self._lit = False
++        self.setFixedSize(QSize(size * 2, size * 2))
++
++    def set_light(self, color: str, lit: bool) -> None:
++        self._color = QColor(color)
++        self._lit = lit
++        self.update()
++
++    @override
++    def paintEvent(self, a0: QPaintEvent | None) -> None:
++        painter = QPainter(self)
++        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
++        painter.setPen(Qt.PenStyle.NoPen)
++        center = QPointF(self.width() / 2, self.height() / 2)
++        if self._lit:
++            glow = QRadialGradient(center, self._size)
++            inner, outer = QColor(self._color), QColor(self._color)
++            inner.setAlpha(170)
++            outer.setAlpha(0)
++            glow.setColorAt(0.35, inner)
++            glow.setColorAt(1.0, outer)
++            painter.setBrush(glow)
++            painter.drawEllipse(center, self._size, self._size)
++        painter.setBrush(self._color)
++        painter.drawEllipse(center, self._size / 2, self._size / 2)
++        painter.end()
++
++
++class LampWidget(BaseWidget):
++    validation_schema = LampConfig
++
++    def __init__(self, config: LampConfig):
++        super().__init__(config.update_interval * 1000, class_name="lamp-widget")
++        self.config = config
++        self._reader = LampReader(state_path(), config.max_age)
++        self._light = DIM
++
++        self._init_container()
++        self._lamp = LampLight(config.size, config.colors.dim)
++        self._widget_container_layout.addWidget(self._lamp)
++
++        self.register_callback("update_lamp", self._update_lamp)
++        self.callback_timer = "update_lamp"
++        self.callback_left = config.callbacks.on_left
++        self.callback_middle = config.callbacks.on_middle
++        self.callback_right = config.callbacks.on_right
++        self.start_timer()
++
++    def _update_lamp(self) -> None:
++        light = self._reader.light()
++        if light == self._light:
++            return
++        self._light = light
++        self._lamp.set_light(getattr(self.config.colors, light), light != DIM)
++        self._widget_frame.setProperty("class", f"widget lamp-widget {light}")
++        refresh_widget_style(self._widget_frame)
+diff --git a/src/core/widgets/yasb/weather.py b/src/core/widgets/yasb/weather.py
+index 8104fe3..d6acae1 100644
+--- a/src/core/widgets/yasb/weather.py
++++ b/src/core/widgets/yasb/weather.py
+@@ -41,7 +41,7 @@ class WeatherWidget(BaseWidget):
+             self.hide()
+             return
+ 
+-        self._api_url = f"http://api.weatherapi.com/v1/forecast.json?key={self._api_key}&q={urllib.parse.quote(self._location)}&days=3&aqi=no&alerts=yes"
++        self._api_url = f"https://api.weatherapi.com/v1/forecast.json?key={self._api_key}&q={urllib.parse.quote(self._location)}&days=3&aqi=no&alerts=yes"
+ 
+         # Create network manager, request and timer
+         self._weather_fetcher = WeatherDataFetcher.get_instance(
+diff --git a/src/settings.py b/src/settings.py
+index ed18868..b122d68 100644
+--- a/src/settings.py
++++ b/src/settings.py
+@@ -5,6 +5,9 @@ import sys
+ BUILD_VERSION = "2.1.0"
+ CLI_VERSION = "1.1.7"
+ RELEASE_CHANNEL = "stable"
++# Okabe: unofficial build with its own program name; it never looks for or installs updates
++OKABE_BUILD = "Okabe"
++BAR_EXE_NAME = "yasb-Okabe.exe"
+ # Application Settings
+ APP_NAME = "YASB"
+ APP_NAME_FULL = "Yet Another Status Bar"
+diff --git a/tests/widgets/test_jerry.py b/tests/widgets/test_jerry.py
+new file mode 100644
+index 0000000..c5c6104
+--- /dev/null
++++ b/tests/widgets/test_jerry.py
+@@ -0,0 +1,283 @@
++# pyright: reportPrivateUsage=false
++
++import re
++from collections.abc import Callable, Iterator
++from datetime import UTC, datetime, timedelta
++from typing import Any
++
++import pytest
++from pydantic import ValidationError
++from PyQt6.QtCore import QObject, pyqtSignal
++from PyQt6.QtWidgets import QApplication, QLabel, QWidget
++
++from core.validation.widgets.yasb.jerry import JerryConfig
++from core.widgets.services.jerry.mood import (
++    UNKNOWN,
++    Reading,
++    clock_text,
++    detail_text,
++    left_text,
++    mood_text,
++    parse_percent,
++    parse_time,
++    read_limit,
++)
++from core.widgets.yasb import jerry
++from core.widgets.yasb.jerry import JerryWidget
++
++NOW = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
++LIMITS = (40, 75, 100)
++WORDS = ("Fresh", "Awake", "Sleepy", "Napping")
++GIVEAWAYS = re.compile(r"claude|anthropic|token|model|opus|sonnet|haiku|fable|usage|limit", re.IGNORECASE)
++
++
++def _read(percent: Any, reset: Any = None, age: float = 0, max_age: int = 1800) -> Reading:
++    return read_limit(percent, reset, NOW.timestamp() - age, LIMITS, max_age, NOW)
++
++
++def _in(**delta: float) -> str:
++    return (NOW + timedelta(**delta)).isoformat()
++
++
++# --- thresholds ----------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("percent", "step"),
++    [(0, 0), (39, 0), (40, 1), (74, 1), (75, 2), (99, 2), (100, 3), (140, 3), (39.4, 0), (39.6, 1)],
++)
++def test_each_threshold_starts_its_step(percent: float, step: int):
++    assert _read(percent, _in(hours=2)).step == step
++
++
++def test_thresholds_come_from_the_config():
++    config = JerryConfig.model_validate({"tiredness": {"awake": 10, "sleepy": 20, "napping": 30}})
++    assert config.tiredness.limits == (10, 20, 30)
++
++
++@pytest.mark.parametrize(
++    "options",
++    [
++        {"tiredness": {"awake": 80}},
++        {"tiredness": {"sleepy": 100}},
++        {"tiredness": {"awake": 0}},
++        {"freshness": {"mouldy": 101}},
++        {"freshness": {"good": 95}},
++        {"freshness": {"words": ["Crisp", "Good", "Stale"]}},
++    ],
++)
++def test_bad_thresholds_and_words_are_refused(options: dict[str, Any]):
++    with pytest.raises(ValidationError):
++        JerryConfig.model_validate(options)
++
++
++# --- missing and old data ------------------------------------------------------------
++
++
++@pytest.mark.parametrize("percent", [None, True, "50", -1, float("nan"), float("inf")])
++def test_unusable_percent_is_unknown(percent: Any):
++    assert parse_percent(percent) is None
++    assert _read(percent, _in(hours=2)).step == UNKNOWN
++
++
++@pytest.mark.parametrize("seen", [None, 0, True, "now", float("nan"), 1e300])
++def test_no_fetch_time_is_unknown(seen: Any):
++    assert read_limit(10, _in(hours=1), seen, LIMITS, 1800, NOW).step == UNKNOWN
++
++
++def test_old_data_is_unknown():
++    assert _read(10, _in(hours=2), age=1800).known
++    assert not _read(10, _in(hours=2), age=1801).known
++
++
++def test_a_full_limit_stays_full_until_its_reset():
++    assert _read(100, _in(hours=2), age=9000).step == 3
++    assert _read(100, None, age=9000).step == UNKNOWN
++    assert _read(100, _in(seconds=-1), age=9000).step == UNKNOWN
++
++
++def test_data_from_before_the_reset_is_unknown():
++    assert not _read(80, _in(seconds=0)).known
++    assert _read(80, _in(seconds=1)).known
++
++
++def test_data_from_the_future_is_unknown():
++    assert _read(10, _in(hours=2), age=-200).known
++    assert not _read(10, _in(hours=2), age=-400).known
++
++
++def test_missing_reset_time_still_gives_a_mood():
++    reading = _read(100)
++    assert reading.step == 3
++    assert mood_text(reading, WORDS, "Away", "%H:%M") == "Napping"
++    assert detail_text(reading, NOW, "%H:%M") == "100%"
++
++
++# --- reset times ---------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("value", [None, "", 5, "soon", "2026-13-40T00:00:00Z"])
++def test_unreadable_time_is_none(value: Any):
++    assert parse_time(value) is None
++
++
++def test_time_zones_are_respected():
++    expected = datetime(2026, 12, 31, 9, 20, tzinfo=UTC)
++    assert parse_time("2026-12-31T14:20:00+05:00") == expected
++    assert parse_time("2026-12-31T09:20:00Z") == expected
++    assert parse_time("2026-12-31T09:20:00") == expected
++
++
++def test_napping_shows_the_local_wake_up_time():
++    wake = datetime(2026, 12, 31, 14, 20).astimezone()
++    now = wake - timedelta(hours=1)
++    reading = read_limit(100, wake.astimezone(UTC).isoformat(), now.timestamp(), LIMITS, 1800, now)
++    assert mood_text(reading, WORDS, "Away", "%H:%M") == "Napping till 14:20"
++    assert detail_text(reading, now, "%H:%M") == "100%, resets 14:20 (in 1h 0m)"
++
++
++def test_other_moods_show_no_time():
++    assert mood_text(_read(80, _in(hours=1)), WORDS, "Away", "%H:%M") == "Sleepy"
++    assert mood_text(_read(None), WORDS, "Away", "%H:%M") == "Away"
++
++
++def test_a_reset_on_another_day_shows_the_date():
++    now = datetime(2026, 12, 31, 12, 0).astimezone()
++    assert clock_text(datetime(2027, 1, 2, 9, 5).astimezone(), now, "%H:%M") == "Sat 2 Jan 09:05"
++
++
++@pytest.mark.parametrize(
++    ("delta", "text"),
++    [
++        (timedelta(seconds=20), "1m"),
++        (timedelta(minutes=59), "59m"),
++        (timedelta(hours=2, minutes=10), "2h 10m"),
++        (timedelta(days=3, hours=4), "3d 4h"),
++        (timedelta(minutes=-5), "0m"),
++    ],
++)
++def test_time_left(delta: timedelta, text: str):
++    assert left_text(NOW + delta, NOW) == text
++
++
++def test_details_without_news():
++    assert detail_text(_read(None), NOW, "%H:%M") == "No news yet"
++    old = detail_text(_read(72, _in(hours=2), age=7200), NOW, "%H:%M")
++    assert old.startswith("No news lately. Last heard ") and old.endswith(": 72%")
++
++
++# --- the widget ----------------------------------------------------------------------
++
++
++class _FakeService(QObject):
++    data_ready = pyqtSignal(dict)
++    released = 0
++
++    def __init__(self, data: dict[str, Any]):
++        super().__init__()
++        self._data = data
++
++    def latest(self) -> dict[str, Any]:
++        return self._data
++
++    def refresh_now(self) -> None:
++        pass
++
++    def release(self) -> None:
++        self.released += 1
++
++
++type MakeJerry = Callable[..., tuple[JerryWidget, _FakeService]]
++
++
++def _record(five: Any, seven: Any, **extra: Any) -> dict[str, Any]:
++    now = datetime.now(UTC)
++    return {
++        "five": five,
++        "five_reset_iso": (now + timedelta(hours=2)).isoformat(),
++        "seven": seven,
++        "seven_reset_iso": (now + timedelta(days=3)).isoformat(),
++        "scoped": [{"name": "Opus", "value": 5, "raw": 5.0, "reset_iso": None}],
++        "fetched_at": int(now.timestamp()),
++        "token_expired": True,
++        **extra,
++    }
++
++
++@pytest.fixture
++def make_jerry(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[MakeJerry]:
++    widgets: list[JerryWidget] = []
++
++    def make(data: dict[str, Any], **config: Any) -> tuple[JerryWidget, _FakeService]:
++        service = _FakeService(data)
++
++        class _Source:
++            @staticmethod
++            def get_instance(*_: int) -> _FakeService:
++                return service
++
++        monkeypatch.setattr(jerry, "ClaudeUsageService", _Source)
++        widget = JerryWidget(JerryConfig.model_validate(config))
++        widget._update_mood()
++        widgets.append(widget)
++        return widget, service
++
++    yield make
++    for widget in widgets:
++        widget.timer.stop()
++        widget.close()
++
++
++def _bar_text(widget: JerryWidget) -> str:
++    return " ".join(label.text() for label in widget._widgets)
++
++
++def test_bar_shows_moods_and_no_numbers(make_jerry: MakeJerry):
++    widget, _ = make_jerry(_record(20, 50))
++    assert _bar_text(widget) == "Jerry 😄 Fresh · Good"
++    assert widget._widget_frame.property("class") == "widget jerry fresh good"
++
++
++def test_bar_follows_new_data(make_jerry: MakeJerry):
++    widget, service = make_jerry(_record(20, 50))
++    service.data_ready.emit(_record(80, 95))
++    assert _bar_text(widget) == "Jerry 😪 Sleepy · Mouldy"
++    service.data_ready.emit(_record(100, 95))
++    assert re.fullmatch(r"Jerry 😴 Napping till \d\d:\d\d · Mouldy", _bar_text(widget))
++
++
++def test_no_data_is_neutral(make_jerry: MakeJerry):
++    widget, _ = make_jerry(_record(None, None, fetched_at=0, five_reset_iso=None, seven_reset_iso=None))
++    assert _bar_text(widget) == "Jerry 😶 Away · ?"
++    assert widget._widget_frame.property("class") == "widget jerry unknown unknown"
++
++
++def test_half_a_record_keeps_the_known_half(make_jerry: MakeJerry):
++    widget, _ = make_jerry(_record(None, 75))
++    assert _bar_text(widget) == "Jerry 😶 Away · Stale"
++
++
++def test_popup_has_the_numbers_and_gives_nothing_away(make_jerry: MakeJerry):
++    widget, _ = make_jerry(_record(80, 50))
++    widget._menu = widget._build_menu()
++    widget._update_mood()
++    parts: list[QWidget] = [widget, widget._menu, *widget.findChildren(QWidget), *widget._menu.findChildren(QWidget)]
++    texts = [part.text() for part in widget._menu.findChildren(QLabel)]
++    assert texts[0] == "Jerry"
++    assert any(text.startswith("80%, resets ") for text in texts)
++    assert any(text.startswith("50%, resets ") for text in texts)
++    shown = [
++        *texts,
++        *(label.text() for label in widget.findChildren(QLabel)),
++        *(f"{part.property('class')} {part.toolTip()} {part.accessibleName()} {part.windowTitle()}" for part in parts),
++    ]
++    assert not [text for text in shown if GIVEAWAYS.search(text)]
++    active = [part for part in widget._menu.findChildren(QLabel) if "active" in str(part.property("class"))]
++    assert [part.text() for part in active] == ["😪\nSleepy", "🍞\nGood"]
++
++
++def test_the_source_is_released_once(make_jerry: MakeJerry):
++    widget, service = make_jerry(_record(20, 50))
++    widget.close()
++    widget.close()
++    assert service.released == 1
+diff --git a/tests/widgets/test_lamp.py b/tests/widgets/test_lamp.py
+new file mode 100644
+index 0000000..1b0109a
+--- /dev/null
++++ b/tests/widgets/test_lamp.py
+@@ -0,0 +1,88 @@
++# pyright: reportPrivateUsage=false
++
++import json
++import os
++from pathlib import Path
++from typing import Any
++
++import pytest
++from PyQt6.QtWidgets import QApplication
++
++from core.validation.widgets.yasb.lamp import LampConfig
++from core.widgets.services.jerry.lamp_state import LampReader, light_for, state_path
++from core.widgets.yasb.lamp import LampWidget
++
++NOW = 1_798_000_000
++
++
++@pytest.mark.parametrize(
++    ("data", "light"),
++    [
++        ({"state": "done", "time": NOW}, "done"),
++        ({"state": "needs_input", "time": NOW - 3600}, "needs_input"),
++        ({"state": "done", "time": NOW + 30.5}, "done"),
++        ({"state": "working", "time": NOW}, "dim"),
++        ({"state": "off", "time": NOW}, "dim"),
++        ({"state": "done", "time": NOW - 3601}, "dim"),
++        ({"state": "done", "time": NOW + 61}, "dim"),
++        ({"state": "done"}, "dim"),
++        ({"state": "done", "time": "now"}, "dim"),
++        ({"state": "done", "time": True}, "dim"),
++        ({"state": "done", "time": float("nan")}, "dim"),
++        ({"state": ["done"], "time": NOW}, "dim"),
++        ({"time": NOW}, "dim"),
++        (["done"], "dim"),
++        (None, "dim"),
++    ],
++)
++def test_light_for(data: Any, light: str):
++    assert light_for(data, 3600, NOW) == light
++
++
++def _write(path: Path, content: bytes, mtime: int) -> None:
++    path.write_bytes(content)
++    os.utime(path, (mtime, mtime))
++
++
++def test_reader_follows_the_file(tmp_path: Path):
++    path = tmp_path / "state.json"
++    reader = LampReader(path, 3600)
++    assert reader.light(NOW) == "dim"
++    _write(path, json.dumps({"state": "done", "time": NOW}).encode(), 1000)
++    assert reader.light(NOW) == "done"
++    assert reader.light(NOW + 3601) == "dim"
++    _write(path, b"\xef\xbb\xbf" + json.dumps({"state": "needs_input", "time": NOW}).encode(), 2000)
++    assert reader.light(NOW) == "needs_input"
++    path.unlink()
++    assert reader.light(NOW) == "dim"
++
++
++@pytest.mark.parametrize("content", [b"", b'{"state": "do', b"\xff\xfe\x00", b"[" * 4000, b" " * 5000])
++def test_broken_file_is_dim_and_recovers(tmp_path: Path, content: bytes):
++    path = tmp_path / "state.json"
++    reader = LampReader(path, 3600)
++    _write(path, content, 1000)
++    assert reader.light(NOW) == "dim"
++    _write(path, json.dumps({"state": "done", "time": NOW}).encode(), 2000)
++    assert reader.light(NOW) == "done"
++
++
++def test_the_path_is_the_agreed_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
++    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
++    assert state_path() == tmp_path / "JerryLight" / "state.json"
++
++
++def test_widget_shows_the_state(qapp: QApplication, tmp_path: Path):
++    widget = LampWidget(LampConfig())
++    widget.timer.stop()
++    widget._reader = LampReader(tmp_path / "state.json", 10**9)
++    try:
++        assert widget._widget_frame.property("class") == "widget lamp-widget"
++        _write(tmp_path / "state.json", b'{"state": "done", "time": 1700000000}', 1000)
++        widget._update_lamp()
++        assert widget._widget_frame.property("class") == "widget lamp-widget done"
++        (tmp_path / "state.json").unlink()
++        widget._update_lamp()
++        assert widget._widget_frame.property("class") == "widget lamp-widget dim"
++    finally:
++        widget.close()
