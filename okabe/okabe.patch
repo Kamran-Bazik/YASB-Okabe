@@ -458,19 +458,30 @@ index d77e3d9..c8357c2 100644
          version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
          layout.addWidget(version_label)
 diff --git a/src/core/ui/views/updater.py b/src/core/ui/views/updater.py
-index 4347ce0..99c8f26 100644
+index 4347ce0..be0b706 100644
 --- a/src/core/ui/views/updater.py
 +++ b/src/core/ui/views/updater.py
-@@ -35,7 +35,7 @@ from core.utils.process import is_process_running
+@@ -1,9 +1,7 @@
+ """Update dialog for checking, downloading, and installing application updates."""
+ 
+ import logging
+-import os
+ import ssl
+-import subprocess
+ import tempfile
+ import urllib.error
+ import urllib.request
+@@ -29,9 +27,7 @@ from core.ui.components.loader import Spinner
+ from core.ui.components.text_block import TextBlock
+ from core.ui.theme import get_tokens
+ from core.ui.views.view_base import ViewBase
+-from core.utils.controller import exit_application
+ from core.utils.markdown import convert_img_tags, extract_img_srcs, md_to_html, strip_commit_links
+-from core.utils.process import is_process_running
  from core.utils.qobject import is_valid_qobject
  from core.utils.system import get_architecture
  from core.utils.update_service import ReleaseInfo, get_update_service
--from settings import APP_NAME
-+from settings import APP_NAME, BAR_EXE_NAME
- 
- USER_AGENT_HEADER = {"User-Agent": f"{APP_NAME} Updater"}
- ARCHITECTURE = get_architecture()
-@@ -94,64 +94,7 @@ class DownloadWorker(QThread):
+@@ -94,64 +90,7 @@ class DownloadWorker(QThread):
          self._expected_size = expected_size
  
      def run(self):
@@ -536,15 +547,27 @@ index 4347ce0..99c8f26 100644
  
  
  class _ImageLoaderWorker(QThread):
-@@ -551,7 +494,7 @@ class UpdateDialog(ViewBase, QDialog):
-         combined_command = f"{install_command} && {run_after_command}"
-         subprocess.Popen(combined_command, shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
-         exit_application("Exiting Application to start installer...")
--        for proc in ["yasb.exe", "yasbc.exe", "yasb_themes.exe"]:
-+        for proc in [BAR_EXE_NAME, "yasbc.exe", "yasb_themes.exe"]:
-             if is_process_running(proc):
-                 subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+@@ -542,19 +481,9 @@ class UpdateDialog(ViewBase, QDialog):
+         QTimer.singleShot(0, lambda: self._launch_installer(path))
  
+     def _launch_installer(self, path: Path) -> None:
+-        if self._on_install_started:
+-            self._on_install_started()
++        """Okabe: nothing is ever installed."""
+         self.close()
+ 
+-        install_command = f'msiexec /i "{os.path.abspath(path)}" /passive /norestart'
+-        run_after_command = "yasbc start"
+-        combined_command = f"{install_command} && {run_after_command}"
+-        subprocess.Popen(combined_command, shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
+-        exit_application("Exiting Application to start installer...")
+-        for proc in ["yasb.exe", "yasbc.exe", "yasb_themes.exe"]:
+-            if is_process_running(proc):
+-                subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
+-
+     def _on_download_error(self, message: str) -> None:
+         self._download_worker = None
+         self.close_button.setEnabled(True)
 diff --git a/src/core/utils/update_service.py b/src/core/utils/update_service.py
 index 517e0be..b44cd51 100644
 --- a/src/core/utils/update_service.py
