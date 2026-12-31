@@ -840,7 +840,7 @@ index 0000000..d57c910
 +    keybindings: list[KeybindingConfig] = []
 diff --git a/src/core/widgets/services/jerry/lamp_state.py b/src/core/widgets/services/jerry/lamp_state.py
 new file mode 100644
-index 0000000..b2bd146
+index 0000000..7856913
 --- /dev/null
 +++ b/src/core/widgets/services/jerry/lamp_state.py
 @@ -0,0 +1,64 @@
@@ -905,7 +905,7 @@ index 0000000..b2bd146
 +            self._stamp = stamp
 +        except FileNotFoundError:
 +            self._stamp = self._data = None
-+        except (OSError, ValueError, RecursionError):
++        except OSError, ValueError, RecursionError:
 +            # Half-written or locked: dim now, read again at the next tick.
 +            self._stamp = self._data = None
 diff --git a/src/core/widgets/services/jerry/mood.py b/src/core/widgets/services/jerry/mood.py
